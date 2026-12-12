@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Virtual Lily Flower</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b090d;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh;height:100dvh;touch-action:none;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Animated pink lily bouquet. Tap to bloom again."></canvas>
+<script>
+/* ========= EKHANE CHANGE KORTE PARBEN ========= */
+const CONFIG = {
+  petalColors: ['#3f0a16', '#a80c3c', '#ee1757', '#ff356f'], // majh theke aga porjonto
+  hairColor:   '255,238,240',   // paprir charpasher shada lom (R,G,B)
+  yellow:      '#ffd81f',
+  orange:      '#ff8a00',
+  roseColor:   ['#ffffff', '#f4efe4', '#cfc8bb'],   // shada golap
+  tulipColors: ['#ffffff', '#ffb3cf', '#ffd34d', '#c9a0ff'], // shada, golapi, holud, beguni
+  wind:        1,               // 0 = sthir, 2 = beshi dulbe
+  speed:       1                // ful fotar speed
+};
+/* ============================================== */
+
+const W = 970, H = 1380;                 // drawing-er nijossho size
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+// fixed seed: protibar eki rokom ful ashbe
+let seed = 7;
+const rnd = (a = 0, b = 1) => {
+  seed = (seed * 16807) % 2147483647;
+  return a + (seed / 2147483647) * (b - a);
+};
+const clamp = v => Math.max(0, Math.min(1, v));
+const ease  = v => 1 - Math.pow(1 - clamp(v), 3);
+
+function layer(){
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  return [c, c.getContext('2d')];
+}
+// boro layer theke shudhu dorkari ongsho kete rakha (fast animation)
+function crop(cv, pts, pad = 45){
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x = Math.floor(Math.min(...xs) - pad), y = Math.floor(Math.min(...ys) - pad);
+  const w = Math.ceil(Math.max(...xs) + pad) - x, h = Math.ceil(Math.max(...ys) + pad) - y;
+  const out = document.createElement('canvas');
+  out.width = w; out.height = h;
+  out.getContext('2d').drawImage(cv, x, y, w, h, 0, 0, w, h);
+  return { img: out, x, y };
+}
+
+/* ---------- Papri-r akar ---------- */
+function petalShape(base, tip, width, bend){
+  const [bx, by] = base, [tx, ty] = tip;
+  const dx = tx - bx, dy = ty - by, len = Math.hypot(dx, dy);
+  const nx = -dy / len, ny = dx / len;
+  const cx = (bx + tx) / 2 + nx * bend, cy = (by + ty) / 2 + ny * bend;
+  const spine = [], left = [], right = [];
+  const phase = rnd(0, 6);
+  for (let i = 0; i <= 60; i++){
+    const t = i / 60, u = 1 - t;
+    const x = u*u*bx + 2*u*t*cx + t*t*tx;
+    const y = u*u*by + 2*u*t*cy + t*t*ty;
+    let vx = 2*u*(cx-bx) + 2*t*(tx-cx), vy = 2*u*(cy-by) + 2*t*(ty-cy);
+    const l = Math.hypot(vx, vy); vx /= l; vy /= l;
+    const w = width/2 * Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(t, .85))), .8) + 7*(1-t);
+    const wave = Math.sin(t*17 + phase) * width * .025 * Math.sin(Math.PI*t);
+    spine.push([x, y]);
+    left.push([x - vy*(w+wave), y + vx*(w+wave)]);
+    right.push([x + vy*(w-wave), y - vx*(w-wave)]);
+  }
+  return { base, tip, spine, left, right, outline: left.concat(right.slice().reverse()) };
+}
+
+function trace(g, pts){
+  g.beginPath();
+  pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+}
+
+/* Charpasher shada lom */
+function drawHairs(g, pts, color, size = 1){
+  g.save();
+  g.lineJoin = 'round';
+  g.shadowColor = `rgba(${color},.9)`; g.shadowBlur = 8;
+  trace(g, pts); g.closePath();
+  g.strokeStyle = `rgba(${color},.75)`; g.lineWidth = 11*size; g.stroke();
+  g.shadowBlur = 0; g.lineCap = 'round';
+  const n = pts.length;
+  // outline ta kon dike ghurche, sei hisebe baire-r dik
+  let area = 0;
+  for (let i = 0; i < n; i++){
+    const a = pts[i], b = pts[(i+1)%n];
+    area += a[0]*b[1] - b[0]*a[1];
+  }
+  const s = area > 0 ? 1 : -1;
+  for (let i = 0; i < n; i++){
+    const a = pts[i], b = pts[(i+1)%n];
+    const ex = b[0]-a[0], ey = b[1]-a[1], l = Math.hypot(ex, ey);
+    if (l < .1) continue;
+    const ox = ey/l*s, oy = -ex/l*s;
+    for (let k = 0; k < l/3.2; k++){
+      const t = rnd(), px = a[0]+ex*t, py = a[1]+ey*t;
+      const h = (rnd() < .08 ? rnd(20, 34) : rnd(8, 19)) * size;
+      const j = rnd(-.8, .8);
+      g.strokeStyle = `rgba(${color},${rnd(.35, .9)})`;
+      g.lineWidth = rnd(.6, 1.4);
+      g.beginPath();
+      g.moveTo(px, py);
+      g.lineTo(px + (ox - oy*j)*h, py + (oy + ox*j)*h);
+      g.stroke();
+    }
+  }
+  g.restore();
+}
+
+/* Ekta lily papri */
+function drawPetal(g, p){
+  const [bx, by] = p.base, [tx, ty] = p.tip;
+  const grad = g.createLinearGradient(bx, by, tx, ty);
+  [0, .28, .65, 1].forEach((s, i) => grad.addColorStop(s, CONFIG.petalColors[i]));
+
+  g.save();
+  trace(g, p.outline); g.closePath();
+  g.fillStyle = grad; g.fill();
+  g.clip();
+
+  // ek pashe chhaya (3D bhab)
+  g.filter = 'blur(9px)';
+  trace(g, p.left.concat(p.spine.slice().reverse())); g.closePath();
+  g.fillStyle = 'rgba(70,0,30,.28)'; g.fill();
+  g.strokeStyle = 'rgba(255,90,140,.55)'; g.lineWidth = 12;
+  trace(g, p.right); g.stroke();
+  g.filter = 'none';
+
+  // shira
+  g.lineCap = 'round';
+  for (const f of [-.55, -.28, 0, .28, .55]){
+    g.beginPath();
+    for (let i = 0; i <= 52; i++){
+      const s = p.spine[i], e = f < 0 ? p.left[i] : p.right[i], k = Math.abs(f);
+      g.lineTo(s[0] + (e[0]-s[0])*k, s[1] + (e[1]-s[1])*k);
+    }
+    g.strokeStyle = f ? 'rgba(110,0,35,.3)' : 'rgba(90,0,25,.65)';
+    g.lineWidth = f ? 1.4 : 4;
+    g.stroke();
+  }
+
+  // majher holud daag
+  for (let i = 6; i < 34; i++){
+    const a = p.spine[i], b = p.spine[i+1];
+    g.strokeStyle = i < 22 ? CONFIG.yellow : CONFIG.orange;
+    g.lineWidth = 24 * (1 - i/36);
+    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+  }
+
+  // chhoto chhoto futki
+  for (let k = 0; k < 55; k++){
+    const i = Math.floor(rnd(6, 38)), s = p.spine[i];
+    const e = rnd() < .5 ? p.left[i] : p.right[i], f = rnd(0, .65);
+    g.fillStyle = rnd() < .75 ? 'rgba(75,0,20,.8)' : CONFIG.orange;
+    g.beginPath();
+    g.arc(s[0]+(e[0]-s[0])*f, s[1]+(e[1]-s[1])*f, rnd(1, 3), 0, 7);
+    g.fill();
+  }
+  g.restore();
+}
+
+/* Pung-keshor (stamen) */
+function drawStamens(g, center, tips){
+  const [cx, cy] = center;
+  g.lineCap = 'round';
+  tips.forEach((t, i) => {
+    const pistil = i === tips.length - 1;
+    const mx = (cx+t[0])/2 + rnd(-22, 22), my = (cy+t[1])/2 + rnd(-22, 22);
+    g.strokeStyle = pistil ? '#c9e62a' : CONFIG.yellow;
+    g.lineWidth = pistil ? 8 : 5;
+    g.beginPath(); g.moveTo(cx, cy); g.quadraticCurveTo(mx, my, t[0], t[1]); g.stroke();
+    g.save();
+    g.translate(t[0], t[1]);
+    g.rotate(Math.atan2(t[1]-my, t[0]-mx) + Math.PI/2);
+    g.fillStyle = pistil ? '#8fc21f' : CONFIG.orange;
+    g.beginPath();
+    g.ellipse(0, 0, pistil ? 11 : 26, pistil ? 11 : 8, 0, 0, 7);
+    g.fill();
+    for (let k = 0; k < 18; k++){
+      g.fillStyle = 'rgba(130,45,0,.6)';
+      g.fillRect(rnd(-18, 18)*(pistil ? .4 : 1), rnd(-5, 5), 2, 2);
+    }
+    g.restore();
+  });
+  g.fillStyle = '#b8d61c';
+  g.beginPath(); g.arc(cx, cy, 10, 0, 7); g.fill();
+}
+
+/* ---------- 3 ta ful ---------- */
+const FLOWERS = [
+  { center:[440,275], delay:1.1, width:128,
+    tips:[[615,38],[300,165],[255,305],[680,195],[262,525],[510,478]],
+    stamens:[[295,188],[318,150],[420,115],[290,225],[385,140],[350,128]] },
+  { center:[725,525], delay:1.7, width:145,
+    tips:[[792,165],[528,325],[925,375],[505,738],[928,705],[715,895]],
+    stamens:[[815,420],[830,395],[900,455],[928,525],[885,620],[872,548]] },
+  { center:[292,820], delay:2.3, width:145,
+    tips:[[152,562],[445,562],[38,835],[600,805],[160,1070],[395,1170]],
+    stamens:[[135,890],[150,970],[180,848],[228,1005],[195,925],[215,1010]] }
+];
+
+FLOWERS.forEach(f => {
+  f.petals = f.tips.map(tip => {
+    const p = petalShape(f.center, tip, f.width * rnd(.92, 1.08), rnd(-38, 38));
+    const [hc, hg] = layer(); drawHairs(hg, p.outline, CONFIG.hairColor);
+    const [bc, bg] = layer(); drawPetal(bg, p);
+    return { hair: crop(hc, p.outline), body: crop(bc, p.outline) };
+  });
+  const [sc, sg] = layer();
+  drawStamens(sg, f.center, f.stamens);
+  f.stamenImg = crop(sc, [f.center, ...f.stamens]);
+});
+
+/* ---------- Kuri (bud) ar pata ---------- */
+const [budC, budG] = layer();
+const budPetals = [
+  [[550,1195],78,-35], [[848,1222],62,48], [[618,1212],82,-18],
+  [[780,1212],78,26],  [[700,1175],105,4]
+].map(([tip, w, bend]) => petalShape([682,930], tip, w, bend));
+budPetals.forEach(p => drawHairs(budG, p.outline, '255,226,165', .85));
+budPetals.forEach(p => {
+  const g = budG, grad = g.createLinearGradient(682, 930, p.tip[0], p.tip[1]);
+  grad.addColorStop(0, '#e7a36a'); grad.addColorStop(.4, '#ffd92e');
+  grad.addColorStop(.8, '#f4b83c'); grad.addColorStop(1, '#a98a20');
+  trace(g, p.outline); g.closePath();
+  g.fillStyle = grad; g.fill();
+  g.strokeStyle = 'rgba(190,80,70,.6)'; g.lineWidth = 3; g.stroke();
+  trace(g, p.spine.slice(5, 52)); g.strokeStyle = 'rgba(150,85,20,.55)'; g.stroke();
+});
+const bud = crop(budC, budPetals.flatMap(p => p.outline));
+
+const [leafC, leafG] = layer();
+const leaf = petalShape([690,225], [818,28], 72, -14);
+drawHairs(leafG, leaf.outline, '215,230,90', .55);
+{
+  const grad = leafG.createLinearGradient(690, 225, 818, 28);
+  grad.addColorStop(0, '#4d7d12'); grad.addColorStop(1, '#d7e01c');
+  trace(leafG, leaf.outline); leafG.closePath();
+  leafG.fillStyle = grad; leafG.fill();
+  trace(leafG, leaf.spine); leafG.strokeStyle = '#6f9414'; leafG.lineWidth = 3; leafG.stroke();
+}
+const leafImg = crop(leafC, leaf.outline);
+
+/* ---------- Dal (stem) ---------- */
+const [stemC, stemG] = layer();
+[
+  [[318,1325],[340,1010],[292,820], 24],
+  [[350,1330],[370,1000],[682,928], 19],
+  [[375,1330],[470,900],[725,525],  17],
+  [[335,1328],[340,700],[440,275],  15],
+  [[450,800],[740,420],[692,222],   12]
+].forEach(([a, c, b, w]) => {
+  stemG.lineCap = 'round';
+  stemG.beginPath(); stemG.moveTo(...a); stemG.quadraticCurveTo(...c, ...b);
+  stemG.strokeStyle = '#1f6b1d'; stemG.lineWidth = w; stemG.stroke();
+  stemG.strokeStyle = '#49a12a'; stemG.lineWidth = w*.35; stemG.stroke();
+  for (let k = 0; k < 420; k++){
+    const t = rnd(), u = 1-t;
+    const x = u*u*a[0] + 2*u*t*c[0] + t*t*b[0] + rnd(-w/2, w/2);
+    const y = u*u*a[1] + 2*u*t*c[1] + t*t*b[1] + rnd(-4, 4);
+    stemG.fillStyle = ['#0f3d12','#5fbd35','#2f8a22'][Math.floor(rnd(0, 3))];
+    stemG.fillRect(x, y, 2.5, 2.5);
+  }
+});
+
+/* ---------- Pichhoner shutar moto line ---------- */
+const streaks = [];
+for (let i = 0; i < 650; i++){
+  const y = rnd(255, 1190);
+  const mid = 500 - (y - 700) * .12;
+  streaks.push({
+    x: mid + rnd(-240, 150), y, len: rnd(50, 190),
+    color: rnd() < .12 ? '120,200,80' : '225,220,205',
+    a: rnd(.12, .55), ph: rnd(0, 7)
+  });
+}
+
+/* ---------- Pichhoner chhoto shada golap ar tulip ---------- */
+function mini(size, paint){
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  g.translate(size/2, size/2);
+  paint(g);
+  return c;
+}
+
+function miniLeaf(g, x, y, angle, len, w){
+  g.save(); g.translate(x, y); g.rotate(angle);
+  g.beginPath(); g.moveTo(0, 0);
+  g.quadraticCurveTo(len*.45, -w, len, 0);
+  g.quadraticCurveTo(len*.45, w, 0, 0);
+  g.fillStyle = '#245f27'; g.fill();
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(len*.85, 0);
+  g.strokeStyle = '#4f9a3c'; g.lineWidth = 2; g.stroke();
+  g.restore();
+}
+
+function roseSprite(R){
+  return mini(R*4, g => {
+    [.5, 2.6, 4.4].forEach(a => miniLeaf(g, 0, 0, a, R*1.75, R*.55));
+    const [light, mid, dark] = CONFIG.roseColor;
+    // baire theke bhitore papri-r ring
+    [[5, 1], [5, .8], [4, .6], [3, .42]].forEach(([n, k], ring) => {
+      for (let i = 0; i < n; i++){
+        g.save();
+        g.rotate(i/n*Math.PI*2 + ring*.7 + rnd(-.15, .15));
+        const r = R*k;
+        const grad = g.createRadialGradient(0, 0, r*.15, 0, 0, r);
+        grad.addColorStop(0, dark); grad.addColorStop(.55, mid); grad.addColorStop(1, light);
+        g.beginPath(); g.moveTo(0, 0);
+        g.bezierCurveTo(r*.2, -r*.9, r*1.1, -r*.75, r, 0);
+        g.bezierCurveTo(r*1.1, r*.75, r*.2, r*.9, 0, 0);
+        g.shadowColor = 'rgba(60,50,40,.45)'; g.shadowBlur = 6;
+        g.fillStyle = grad; g.fill();
+        g.restore();
+      }
+    });
+    // majher paknano kuri
+    g.lineCap = 'round'; g.strokeStyle = 'rgba(150,135,115,.85)'; g.lineWidth = 2;
+    for (let i = 0; i < 6; i++){
+      g.beginPath();
+      g.arc(rnd(-2, 2), rnd(-2, 2), R*(.05 + i*.042), i*2.1, i*2.1 + 3.6);
+      g.stroke();
+    }
+  });
+}
+
+function tulipSprite(R, color){
+  return mini(R*4, g => {
+    const petal = (dx, w, h, tilt, shade) => {
+      g.save(); g.translate(0, R*.8); g.rotate(tilt);
+      g.beginPath(); g.moveTo(0, 0);
+      g.bezierCurveTo(dx-w*1.3, -h*.1, dx-w, -h*.75, dx, -h);
+      g.bezierCurveTo(dx+w, -h*.75, dx+w*1.3, -h*.1, 0, 0);
+      g.fillStyle = color; g.fill();
+      const grad = g.createLinearGradient(0, 0, 0, -h);
+      grad.addColorStop(0, 'rgba(70,90,20,.55)');
+      grad.addColorStop(.5, `rgba(60,20,40,${shade})`);
+      grad.addColorStop(1, 'rgba(255,255,255,.25)');
+      g.fillStyle = grad; g.fill();
+      g.strokeStyle = 'rgba(80,40,60,.35)'; g.lineWidth = 1.5; g.stroke();
+      g.restore();
+    };
+    petal(0, R*.6, R*1.9, 0, .3);            // pichhoner papri
+    petal(-R*.3, R*.55, R*1.7, -.14, .08);   // bam
+    petal(R*.3, R*.55, R*1.7, .14, .08);     // dan
+    petal(0, R*.42, R*1.3, 0, 0);            // samne
+  });
+}
+
+// [x, y, size]  -  notun ful chaile ei list-e line add korun
+const ROSES = [
+  [105,165,52], [150,425,44], [62,650,50], [440,55,42],
+  [905,245,48], [880,1010,54], [105,1140,50]
+];
+const TULIPS = [
+  [225,75,42], [10,300,40], [975,110,38], [900,810,44],
+  [88,975,42], [990,1150,40], [860,1270,36], [-15,500,34]
+];
+const BACK = [
+  ...ROSES.map(([x, y, R]) => ({ x, y, img: roseSprite(R) })),
+  ...TULIPS.map(([x, y, R], i) => ({
+    x, y, lift: R*.8, leaf: R,
+    img: tulipSprite(R, CONFIG.tulipColors[i % CONFIG.tulipColors.length])
+  }))
+];
+BACK.forEach((b, i) => { b.delay = .6 + (i*7 % BACK.length) * .16; b.ph = rnd(0, 7); });
+
+function drawBack(t, time, wind){
+  BACK.forEach(b => {
+    const k = ease((t - b.delay) / 1.5);
+    if (k <= 0) return;
+    const dx = Math.sin(time*1.3 + b.ph) * 4 * wind;
+    const base = [345, 1325], end = [b.x + dx, b.y + (b.lift || 0)];
+    const c = [base[0] + (end[0]-base[0])*.15, (base[1] + end[1])/2 - 60];
+    // dal
+    ctx.save();
+    ctx.setLineDash([1800*k, 1800]);
+    ctx.strokeStyle = '#1d4f22'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(...base); ctx.quadraticCurveTo(...c, ...end); ctx.stroke();
+    ctx.restore();
+    if (b.leaf) miniLeaf(ctx, end[0]*.82 + base[0]*.18, end[1]*.75 + c[1]*.25,
+                         b.x < 345 ? -2.1 : -1.0, b.leaf*2*k, b.leaf*.4*k);
+    // ful
+    const size = b.img.width * k;
+    ctx.globalAlpha = .93;
+    ctx.drawImage(b.img, b.x + dx - size/2, b.y - size/2, size, size);
+    ctx.globalAlpha = 1;
+  });
+}
+
+/* ---------- Animation ---------- */
+let scale = 1, ox = 0, oy = 0, start = null, gust = 0;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function resize(){
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = canvas.clientWidth * dpr;
+  canvas.height = canvas.clientHeight * dpr;
+  scale = Math.min(canvas.width / (W + 140), canvas.height / H) * .97;
+  ox = (canvas.width - W*scale) / 2;
+  oy = (canvas.height - H*scale) / 2;
+}
+addEventListener('resize', resize);
+resize();
+
+canvas.addEventListener('pointerdown', () => start = null);   // tap = abar fotbe
+canvas.addEventListener('pointermove', e => gust = Math.min(2.5, gust + Math.abs(e.movementX) * .02));
+
+// (px,py) ke kendro kore boro/chhoto + ghurano
+function sprite(s, px, py, k, rot = 0){
+  if (k <= 0) return;
+  ctx.save();
+  ctx.translate(px, py); ctx.rotate(rot); ctx.scale(k, k); ctx.translate(-px, -py);
+  ctx.drawImage(s.img, s.x, s.y);
+  ctx.restore();
+}
+
+function frame(now){
+  if (start === null) start = now;
+  const t = calm ? 60 : (now - start) / 1000 * CONFIG.speed;
+  const time = calm ? 0 : now / 1000;
+  const wind = CONFIG.wind * (1 + gust);
+  gust *= .96;
+
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.fillStyle = '#0b090d';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(scale, 0, 0, scale, ox, oy);
+
+  // 1) pichhoner line
+  const show = Math.floor(streaks.length * clamp(t / 2.5));
+  ctx.lineWidth = 1.3;
+  for (let i = 0; i < show; i++){
+    const s = streaks[i], dx = Math.sin(time*1.6 + s.ph) * 7 * wind;
+    ctx.strokeStyle = `rgba(${s.color},${s.a})`;
+    ctx.beginPath();
+    ctx.moveTo(s.x + dx, s.y);
+    ctx.lineTo(s.x + s.len + dx, s.y + s.len*.13);
+    ctx.stroke();
+  }
+
+  drawBack(t, time, wind);                 // shada golap ar tulip
+
+  // 2) dal niche theke upore othe
+  const grow = ease(t / 1.6), top = 1340 - 1180 * grow;
+  if (grow > 0) ctx.drawImage(stemC, 0, top, W, H-top, 0, top, W, H-top);
+
+  const sway = i => Math.sin(time*1.1 + i*2) * .012 * wind;
+
+  // 3) pata, kuri
+  sprite(leafImg, 690, 225, ease((t - 1.2) / 1.2), sway(3));
+  sprite(bud, 682, 928, ease((t - 1.5) / 1.5), sway(1) * 2);
+
+  // 4) ful: ek ekta papri kore fote
+  FLOWERS.forEach((f, i) => {
+    const [cx, cy] = f.center;
+    const open = j => ease((t - f.delay - j*.16) / 1.4);
+    ctx.save();
+    ctx.translate(cx, cy); ctx.rotate(sway(i)); ctx.translate(-cx, -cy);
+    f.petals.forEach((p, j) => {                       // shada lom (pulse kore)
+      ctx.globalAlpha = .82 + .18 * Math.sin(time*3 + j + i*2);
+      sprite(p.hair, cx, cy, open(j));
+    });
+    ctx.globalAlpha = 1;
+    f.petals.forEach((p, j) => sprite(p.body, cx, cy, open(j)));
+    sprite(f.stamenImg, cx, cy, ease((t - f.delay - 1.2) / 1.2));
+    ctx.restore();
+  });
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
